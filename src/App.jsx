@@ -23,6 +23,78 @@ function profitClass(n) {
   return 'profit-zero';
 }
 
+const IS_TOUCH =
+  typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+
+// Move focus to the next visible numeric field (Enter / "Next" on the keyboard).
+function focusNextNum(current) {
+  const all = Array.from(document.querySelectorAll('input[data-num]')).filter((el) => el.offsetParent !== null);
+  const next = all[all.indexOf(current) + 1];
+  if (next) next.focus();
+  else current.blur();
+}
+
+/**
+ * Numeric input that is quick to overwrite.
+ * - Touch devices: tapping clears the field and shows the old value as a grey placeholder.
+ *   Type the new number directly; tap away without typing and the old value comes back.
+ * - Mouse/keyboard: the whole value is selected on focus, so typing replaces it.
+ */
+function NumInput({ value, onChange, placeholder, ...rest }) {
+  const [draft, setDraft] = useState(null); // null = not editing
+  const originalRef = useRef(value);
+  const skipMouseUpRef = useRef(false);
+  const shown = value === null || value === undefined ? '' : String(value);
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      enterKeyHint="next"
+      autoComplete="off"
+      data-num=""
+      {...rest}
+      value={draft === null ? shown : draft}
+      placeholder={draft !== null && IS_TOUCH ? shown : placeholder}
+      onFocus={(e) => {
+        originalRef.current = value;
+        if (IS_TOUCH) {
+          setDraft('');
+        } else {
+          setDraft(shown);
+          skipMouseUpRef.current = true;
+          e.currentTarget.select();
+        }
+      }}
+      onMouseUp={(e) => {
+        // Stop the click that focused the field from collapsing the selection.
+        if (skipMouseUpRef.current) {
+          e.preventDefault();
+          skipMouseUpRef.current = false;
+        }
+      }}
+      onChange={(e) => {
+        skipMouseUpRef.current = false;
+        setDraft(e.target.value);
+        onChange(e.target.value);
+      }}
+      onBlur={() => {
+        // Left empty → restore what was there before.
+        if (draft === '' && String(originalRef.current ?? '') !== shown) {
+          onChange(originalRef.current);
+        }
+        setDraft(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          focusNextNum(e.currentTarget);
+        }
+      }}
+    />
+  );
+}
+
 export default function App() {
   const [state, setState] = useState(() => {
     try {
@@ -41,12 +113,11 @@ export default function App() {
 
   const [revSearch, setRevSearch] = useState('');
   const [revStatusFilter, setRevStatusFilter] = useState('ALL');
-  const [expandedWgIdx, setExpandedWgIdx] = useState({});
-  const [expandedCvsIdx, setExpandedCvsIdx] = useState({});
   const [selectedFrysAccId, setSelectedFrysAccId] = useState(
     () => state.frys?.accounts?.[0]?.id || ''
   );
   const syncTimers = useRef({});
+  const pendingFocusRef = useRef(null); // e.g. 'wg-3' → focus that row's name after render
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -63,6 +134,18 @@ export default function App() {
       syncFromCloud(false);
     }
   }, []);
+
+  // After "+ Add Item", focus the new item's name field and scroll it into view.
+  useEffect(() => {
+    const key = pendingFocusRef.current;
+    if (!key) return;
+    pendingFocusRef.current = null;
+    const el = Array.from(document.querySelectorAll(`input[data-row-name="${key}"]`)).find((n) => n.offsetParent !== null);
+    if (el) {
+      el.focus();
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, [state]);
 
   // ==================== CLOUD SYNC ENGINE ====================
   function scheduleSync(tableToSync) {
@@ -322,6 +405,7 @@ export default function App() {
   }
 
   function addWgRow() {
+    pendingFocusRef.current = `wg-${activeWg.rows.length}`;
     setState((prev) => ({
       ...prev,
       wgScenarios: prev.wgScenarios.map((s) =>
@@ -447,6 +531,7 @@ export default function App() {
   }
 
   function addCvsRow() {
+    pendingFocusRef.current = `cvs-${activeCvs.rows.length}`;
     setState((prev) => ({
       ...prev,
       cvsScenarios: prev.cvsScenarios.map((s) =>
@@ -713,7 +798,7 @@ export default function App() {
               <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-base shadow-sm shrink-0">
                 $
               </div>
-              <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900">DealCalc</h1>
+              <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900">DealCalc 1.0</h1>
             </div>
 
             {/* Global Actions */}
@@ -808,15 +893,15 @@ export default function App() {
                 <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2 sm:gap-4 text-xs">
                   <label className="flex flex-col sm:flex-row sm:items-center gap-1 text-slate-600">
                     <span className="text-[11px] text-slate-500 font-medium">Tax Rate</span>
-                    <input type="text" inputMode="decimal" value={activeWg.taxRate} onChange={(e) => updateWgMeta('taxRate', e.target.value)} className="w-full sm:w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-sm" />
+                    <NumInput value={activeWg.taxRate} onChange={(v) => updateWgMeta('taxRate', v)} className="w-full sm:w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-sm" />
                   </label>
                   <label className="flex flex-col sm:flex-row sm:items-center gap-1 text-slate-600">
                     <span className="text-[11px] text-slate-500 font-medium">Spend Req</span>
-                    <input type="text" inputMode="decimal" value={activeWg.spendReq} onChange={(e) => updateWgMeta('spendReq', e.target.value)} className="w-full sm:w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-sm" />
+                    <NumInput value={activeWg.spendReq} onChange={(v) => updateWgMeta('spendReq', v)} className="w-full sm:w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-sm" />
                   </label>
                   <label className="flex flex-col sm:flex-row sm:items-center gap-1 text-slate-600">
                     <span className="text-[11px] text-slate-500 font-medium">Booster Get</span>
-                    <input type="text" inputMode="decimal" value={activeWg.boosterGet} onChange={(e) => updateWgMeta('boosterGet', e.target.value)} className="w-full sm:w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-sm" />
+                    <NumInput value={activeWg.boosterGet} onChange={(v) => updateWgMeta('boosterGet', v)} className="w-full sm:w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-sm" />
                   </label>
                 </div>
               </div>
@@ -876,13 +961,13 @@ export default function App() {
                 const rowEarned = parseNum(r.wc) + parseNum(r.rr) + parseNum(r.ibotta) + parseNum(r.other);
                 const rowOut = rowTotal - parseNum(r.mfc) - parseNum(r.ivc) + rowTax;
                 const rowProfit = rowEarned - rowOut;
-                const isOpen = !!expandedWgIdx[idx];
 
                 return (
                   <div key={idx} className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <input
                         type="text"
+                        data-row-name={`wg-${idx}`}
                         value={r.product || ''}
                         onChange={(e) => updateWgRow(idx, 'product', e.target.value)}
                         className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-semibold text-slate-900"
@@ -903,71 +988,62 @@ export default function App() {
                     <div className="grid grid-cols-3 gap-2 text-xs">
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-slate-500">Price</span>
-                        <input type="text" inputMode="decimal" value={r.price} onChange={(e) => updateWgRow(idx, 'price', e.target.value)} className={inputNumClass} />
+                        <NumInput value={r.price} onChange={(v) => updateWgRow(idx, 'price', v)} className={inputNumClass} />
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-slate-500">Qty</span>
-                        <input type="text" inputMode="decimal" value={r.count} onChange={(e) => updateWgRow(idx, 'count', e.target.value)} className={inputNumClass} />
+                        <NumInput value={r.count} onChange={(v) => updateWgRow(idx, 'count', v)} className={inputNumClass} />
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-slate-500">Pct</span>
-                        <input type="text" inputMode="decimal" value={r.percentage} onChange={(e) => updateWgRow(idx, 'percentage', e.target.value)} className={inputNumClass} />
+                        <NumInput value={r.percentage} onChange={(v) => updateWgRow(idx, 'percentage', v)} className={inputNumClass} />
                       </label>
                     </div>
 
                     <div className="grid grid-cols-4 gap-2 text-xs">
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-blue-700">MFC</span>
-                        <input type="text" inputMode="decimal" value={r.mfc} onChange={(e) => updateWgRow(idx, 'mfc', e.target.value)} className={`${inputNumClass} border-blue-200 bg-blue-50/20`} />
+                        <NumInput value={r.mfc} onChange={(v) => updateWgRow(idx, 'mfc', v)} className={`${inputNumClass} border-blue-200 bg-blue-50/20`} />
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-blue-700">IVC/SC</span>
-                        <input type="text" inputMode="decimal" value={r.ivc} onChange={(e) => updateWgRow(idx, 'ivc', e.target.value)} className={`${inputNumClass} border-blue-200 bg-blue-50/20`} />
+                        <NumInput value={r.ivc} onChange={(v) => updateWgRow(idx, 'ivc', v)} className={`${inputNumClass} border-blue-200 bg-blue-50/20`} />
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-purple-700">WC</span>
-                        <input type="text" inputMode="decimal" value={r.wc} onChange={(e) => updateWgRow(idx, 'wc', e.target.value)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
+                        <NumInput value={r.wc} onChange={(v) => updateWgRow(idx, 'wc', v)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-purple-700">RR</span>
-                        <input type="text" inputMode="decimal" value={r.rr} onChange={(e) => updateWgRow(idx, 'rr', e.target.value)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
+                        <NumInput value={r.rr} onChange={(v) => updateWgRow(idx, 'rr', v)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
                       </label>
                     </div>
 
-                    <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px] text-slate-500 font-mono">
-                      <span>Tot: ${rowTotal.toFixed(2)} · Tax: ${rowTax.toFixed(2)}</span>
-                      <button
-                        type="button"
-                        onClick={() => setExpandedWgIdx((p) => ({ ...p, [idx]: !p[idx] }))}
-                        className="text-blue-600 font-sans font-medium"
-                      >
-                        {isOpen ? 'Less' : '+ Ibotta / Other / Tax'}
-                      </button>
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-medium text-purple-700">Ibotta</span>
+                        <NumInput value={r.ibotta} onChange={(v) => updateWgRow(idx, 'ibotta', v)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-medium text-purple-700">Other</span>
+                        <NumInput value={r.other} onChange={(v) => updateWgRow(idx, 'other', v)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-medium text-slate-500">Taxable</span>
+                        <select
+                          value={r.taxable}
+                          onChange={(e) => updateWgRow(idx, 'taxable', e.target.value)}
+                          className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-mono bg-white"
+                        >
+                          <option value={1}>1 (Yes)</option>
+                          <option value={0}>0 (No)</option>
+                        </select>
+                      </label>
                     </div>
 
-                    {isOpen && (
-                      <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
-                        <label className="space-y-1">
-                          <span className="block text-[10px] font-medium text-purple-700">Ibotta</span>
-                          <input type="text" inputMode="decimal" value={r.ibotta} onChange={(e) => updateWgRow(idx, 'ibotta', e.target.value)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
-                        </label>
-                        <label className="space-y-1">
-                          <span className="block text-[10px] font-medium text-purple-700">Other</span>
-                          <input type="text" inputMode="decimal" value={r.other} onChange={(e) => updateWgRow(idx, 'other', e.target.value)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
-                        </label>
-                        <label className="space-y-1">
-                          <span className="block text-[10px] font-medium text-slate-500">Taxable</span>
-                          <select
-                            value={r.taxable}
-                            onChange={(e) => updateWgRow(idx, 'taxable', e.target.value)}
-                            className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-mono bg-white"
-                          >
-                            <option value={1}>1 (Yes)</option>
-                            <option value={0}>0 (No)</option>
-                          </select>
-                        </label>
-                      </div>
-                    )}
+                    <div className="pt-1 border-t border-slate-100 text-[11px] text-slate-500 font-mono">
+                      Tot: ${rowTotal.toFixed(2)} · Tax: ${rowTax.toFixed(2)}
+                    </div>
                   </div>
                 );
               })}
@@ -1004,24 +1080,24 @@ export default function App() {
                     const rowProfit = rowEarned - rowOut;
                     return (
                       <tr key={idx} className="hover:bg-slate-50/80">
-                        <td className="p-1.5 px-3"><input type="text" value={r.product || ''} onChange={(e) => updateWgRow(idx, 'product', e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1 font-medium" placeholder="Item" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.price} onChange={(e) => updateWgRow(idx, 'price', e.target.value)} className="w-full rounded border border-slate-200 px-1.5 py-1 text-right font-mono" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.count} onChange={(e) => updateWgRow(idx, 'count', e.target.value)} className="w-full rounded border border-slate-200 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-3"><input type="text" data-row-name={`wg-${idx}`} value={r.product || ''} onChange={(e) => updateWgRow(idx, 'product', e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1 font-medium" placeholder="Item" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.price} onChange={(v) => updateWgRow(idx, 'price', v)} className="w-full rounded border border-slate-200 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.count} onChange={(v) => updateWgRow(idx, 'count', v)} className="w-full rounded border border-slate-200 px-1.5 py-1 text-right font-mono" /></td>
                         <td className="p-1.5 px-2 text-center">
                           <select value={r.taxable} onChange={(e) => updateWgRow(idx, 'taxable', e.target.value)} className="rounded border border-slate-200 px-1 py-1 font-mono bg-white">
                             <option value={1}>1</option>
                             <option value={0}>0</option>
                           </select>
                         </td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.percentage} onChange={(e) => updateWgRow(idx, 'percentage', e.target.value)} className="w-full rounded border border-slate-200 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.percentage} onChange={(v) => updateWgRow(idx, 'percentage', v)} className="w-full rounded border border-slate-200 px-1.5 py-1 text-right font-mono" /></td>
                         <td className="p-1.5 px-2 text-right font-mono bg-slate-50/70">{rowTotal.toFixed(2)}</td>
                         <td className="p-1.5 px-2 text-right font-mono bg-slate-50/70 text-slate-500">{rowTax.toFixed(2)}</td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.mfc} onChange={(e) => updateWgRow(idx, 'mfc', e.target.value)} className="w-full rounded border border-blue-200 bg-blue-50/20 px-1.5 py-1 text-right font-mono" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.ivc} onChange={(e) => updateWgRow(idx, 'ivc', e.target.value)} className="w-full rounded border border-blue-200 bg-blue-50/20 px-1.5 py-1 text-right font-mono" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.wc} onChange={(e) => updateWgRow(idx, 'wc', e.target.value)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.rr} onChange={(e) => updateWgRow(idx, 'rr', e.target.value)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.ibotta} onChange={(e) => updateWgRow(idx, 'ibotta', e.target.value)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.other} onChange={(e) => updateWgRow(idx, 'other', e.target.value)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.mfc} onChange={(v) => updateWgRow(idx, 'mfc', v)} className="w-full rounded border border-blue-200 bg-blue-50/20 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.ivc} onChange={(v) => updateWgRow(idx, 'ivc', v)} className="w-full rounded border border-blue-200 bg-blue-50/20 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.wc} onChange={(v) => updateWgRow(idx, 'wc', v)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.rr} onChange={(v) => updateWgRow(idx, 'rr', v)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.ibotta} onChange={(v) => updateWgRow(idx, 'ibotta', v)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.other} onChange={(v) => updateWgRow(idx, 'other', v)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
                         <td className={`p-1.5 px-3 text-right font-mono bg-slate-50/70 ${profitClass(rowProfit)}`}>{fmtMoney(rowProfit)}</td>
                         <td className="p-1.5 px-2 text-center"><button onClick={() => removeWgRow(idx)} className="text-slate-400 hover:text-rose-600 font-bold text-base">×</button></td>
                       </tr>
@@ -1056,7 +1132,7 @@ export default function App() {
                 </div>
                 <div className="flex items-center gap-2 text-xs">
                   <span className="text-slate-500 font-medium">Tax Rate:</span>
-                  <input type="text" inputMode="decimal" value={activeCvs.taxRate} onChange={(e) => updateCvsMeta(e.target.value)} className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-sm" />
+                  <NumInput value={activeCvs.taxRate} onChange={(v) => updateCvsMeta(v)} className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-sm" />
                 </div>
               </div>
 
@@ -1107,13 +1183,13 @@ export default function App() {
                 const rowTax = Math.max(0, sub - parseNum(r.crt)) * parseNum(activeCvs.taxRate);
                 const afterTax = beforeTax + rowTax;
                 const rowProfit = parseNum(r.eb) + parseNum(r.ibotta) + parseNum(r.other) - afterTax;
-                const isOpen = !!expandedCvsIdx[idx];
 
                 return (
                   <div key={idx} className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <input
                         type="text"
+                        data-row-name={`cvs-${idx}`}
                         value={r.product || ''}
                         onChange={(e) => updateCvsRow(idx, 'product', e.target.value)}
                         className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-semibold text-slate-900"
@@ -1134,56 +1210,47 @@ export default function App() {
                     <div className="grid grid-cols-3 gap-2 text-xs">
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-slate-500">Price</span>
-                        <input type="text" inputMode="decimal" value={r.price} onChange={(e) => updateCvsRow(idx, 'price', e.target.value)} className={inputNumClass} />
+                        <NumInput value={r.price} onChange={(v) => updateCvsRow(idx, 'price', v)} className={inputNumClass} />
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-slate-500">Qty</span>
-                        <input type="text" inputMode="decimal" value={r.count} onChange={(e) => updateCvsRow(idx, 'count', e.target.value)} className={inputNumClass} />
+                        <NumInput value={r.count} onChange={(v) => updateCvsRow(idx, 'count', v)} className={inputNumClass} />
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-slate-500">Pct</span>
-                        <input type="text" inputMode="decimal" value={r.percentage} onChange={(e) => updateCvsRow(idx, 'percentage', e.target.value)} className={inputNumClass} />
+                        <NumInput value={r.percentage} onChange={(v) => updateCvsRow(idx, 'percentage', v)} className={inputNumClass} />
                       </label>
                     </div>
 
                     <div className="grid grid-cols-3 gap-2 text-xs">
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-blue-700">MFR</span>
-                        <input type="text" inputMode="decimal" value={r.mfr} onChange={(e) => updateCvsRow(idx, 'mfr', e.target.value)} className={`${inputNumClass} border-blue-200 bg-blue-50/20`} />
+                        <NumInput value={r.mfr} onChange={(v) => updateCvsRow(idx, 'mfr', v)} className={`${inputNumClass} border-blue-200 bg-blue-50/20`} />
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-blue-700">CRT</span>
-                        <input type="text" inputMode="decimal" value={r.crt} onChange={(e) => updateCvsRow(idx, 'crt', e.target.value)} className={`${inputNumClass} border-blue-200 bg-blue-50/20`} />
+                        <NumInput value={r.crt} onChange={(v) => updateCvsRow(idx, 'crt', v)} className={`${inputNumClass} border-blue-200 bg-blue-50/20`} />
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-purple-700">EB</span>
-                        <input type="text" inputMode="decimal" value={r.eb} onChange={(e) => updateCvsRow(idx, 'eb', e.target.value)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
+                        <NumInput value={r.eb} onChange={(v) => updateCvsRow(idx, 'eb', v)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
                       </label>
                     </div>
 
-                    <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px] text-slate-500 font-mono">
-                      <span>Sub: ${sub.toFixed(2)} · Pre: ${beforeTax.toFixed(2)}</span>
-                      <button
-                        type="button"
-                        onClick={() => setExpandedCvsIdx((p) => ({ ...p, [idx]: !p[idx] }))}
-                        className="text-rose-600 font-sans font-medium"
-                      >
-                        {isOpen ? 'Less' : '+ Ibotta / Other'}
-                      </button>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-medium text-purple-700">Ibotta</span>
+                        <NumInput value={r.ibotta} onChange={(v) => updateCvsRow(idx, 'ibotta', v)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="block text-[10px] font-medium text-purple-700">Other</span>
+                        <NumInput value={r.other} onChange={(v) => updateCvsRow(idx, 'other', v)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
+                      </label>
                     </div>
 
-                    {isOpen && (
-                      <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
-                        <label className="space-y-1">
-                          <span className="block text-[10px] font-medium text-purple-700">Ibotta</span>
-                          <input type="text" inputMode="decimal" value={r.ibotta} onChange={(e) => updateCvsRow(idx, 'ibotta', e.target.value)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
-                        </label>
-                        <label className="space-y-1">
-                          <span className="block text-[10px] font-medium text-purple-700">Other</span>
-                          <input type="text" inputMode="decimal" value={r.other} onChange={(e) => updateCvsRow(idx, 'other', e.target.value)} className={`${inputNumClass} border-purple-200 bg-purple-50/20`} />
-                        </label>
-                      </div>
-                    )}
+                    <div className="pt-1 border-t border-slate-100 text-[11px] text-slate-500 font-mono">
+                      Sub: ${sub.toFixed(2)} · Pre: ${beforeTax.toFixed(2)}
+                    </div>
                   </div>
                 );
               })}
@@ -1218,17 +1285,17 @@ export default function App() {
                     const rowProfit = parseNum(r.eb) + parseNum(r.ibotta) + parseNum(r.other) - afterTax;
                     return (
                       <tr key={idx} className="hover:bg-slate-50/80">
-                        <td className="p-1.5 px-3"><input type="text" value={r.product || ''} onChange={(e) => updateCvsRow(idx, 'product', e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1 font-medium" placeholder="Item" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.price} onChange={(e) => updateCvsRow(idx, 'price', e.target.value)} className="w-full rounded border border-slate-200 px-1.5 py-1 text-right font-mono" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.count} onChange={(e) => updateCvsRow(idx, 'count', e.target.value)} className="w-full rounded border border-slate-200 px-1.5 py-1 text-right font-mono" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.percentage} onChange={(e) => updateCvsRow(idx, 'percentage', e.target.value)} className="w-full rounded border border-slate-200 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-3"><input type="text" data-row-name={`cvs-${idx}`} value={r.product || ''} onChange={(e) => updateCvsRow(idx, 'product', e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1 font-medium" placeholder="Item" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.price} onChange={(v) => updateCvsRow(idx, 'price', v)} className="w-full rounded border border-slate-200 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.count} onChange={(v) => updateCvsRow(idx, 'count', v)} className="w-full rounded border border-slate-200 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.percentage} onChange={(v) => updateCvsRow(idx, 'percentage', v)} className="w-full rounded border border-slate-200 px-1.5 py-1 text-right font-mono" /></td>
                         <td className="p-1.5 px-2 text-right font-mono bg-slate-50/70">{sub.toFixed(2)}</td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.mfr} onChange={(e) => updateCvsRow(idx, 'mfr', e.target.value)} className="w-full rounded border border-blue-200 bg-blue-50/20 px-1.5 py-1 text-right font-mono" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.crt} onChange={(e) => updateCvsRow(idx, 'crt', e.target.value)} className="w-full rounded border border-blue-200 bg-blue-50/20 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.mfr} onChange={(v) => updateCvsRow(idx, 'mfr', v)} className="w-full rounded border border-blue-200 bg-blue-50/20 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.crt} onChange={(v) => updateCvsRow(idx, 'crt', v)} className="w-full rounded border border-blue-200 bg-blue-50/20 px-1.5 py-1 text-right font-mono" /></td>
                         <td className="p-1.5 px-2 text-right font-mono bg-slate-50/70">{beforeTax.toFixed(2)}</td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.eb} onChange={(e) => updateCvsRow(idx, 'eb', e.target.value)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.ibotta} onChange={(e) => updateCvsRow(idx, 'ibotta', e.target.value)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
-                        <td className="p-1.5 px-2"><input type="text" inputMode="decimal" value={r.other} onChange={(e) => updateCvsRow(idx, 'other', e.target.value)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.eb} onChange={(v) => updateCvsRow(idx, 'eb', v)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.ibotta} onChange={(v) => updateCvsRow(idx, 'ibotta', v)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-2"><NumInput value={r.other} onChange={(v) => updateCvsRow(idx, 'other', v)} className="w-full rounded border border-purple-200 bg-purple-50/20 px-1.5 py-1 text-right font-mono" /></td>
                         <td className={`p-1.5 px-3 text-right font-mono bg-slate-50/70 ${profitClass(rowProfit)}`}>{fmtMoney(rowProfit)}</td>
                         <td className="p-1.5 px-2 text-center"><button onClick={() => removeCvsRow(idx)} className="text-slate-400 hover:text-rose-600 font-bold text-base">×</button></td>
                       </tr>
@@ -1624,11 +1691,11 @@ export default function App() {
                     <div className="grid grid-cols-3 gap-2 text-xs">
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-slate-500">Paid ($)</span>
-                        <input type="text" inputMode="decimal" value={r.cost} onChange={(e) => updateReviewRow(r.id, 'cost', e.target.value)} className={inputNumClass} />
+                        <NumInput value={r.cost} onChange={(v) => updateReviewRow(r.id, 'cost', v)} className={inputNumClass} />
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-slate-500">Refund ($)</span>
-                        <input type="text" inputMode="decimal" value={r.received} onChange={(e) => updateReviewRow(r.id, 'received', e.target.value)} className={inputNumClass} />
+                        <NumInput value={r.received} onChange={(v) => updateReviewRow(r.id, 'received', v)} className={inputNumClass} />
                       </label>
                       <label className="space-y-1">
                         <span className="block text-[10px] font-medium text-slate-500">Date</span>
@@ -1685,9 +1752,9 @@ export default function App() {
                           </select>
                         </td>
                         <td className="p-1.5 px-3"><input type="text" value={r.product || ''} onChange={(e) => updateReviewRow(r.id, 'product', e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1 font-medium" /></td>
-                        <td className="p-1.5 px-3"><input type="text" inputMode="decimal" value={r.cost} onChange={(e) => updateReviewRow(r.id, 'cost', e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-3"><NumInput value={r.cost} onChange={(v) => updateReviewRow(r.id, 'cost', v)} className="w-full rounded border border-slate-200 px-2 py-1 text-right font-mono" /></td>
                         <td className="p-1.5 px-3"><input type="text" value={r.submitDate || ''} onChange={(e) => updateReviewRow(r.id, 'submitDate', e.target.value)} placeholder="MM/DD" className="w-full rounded border border-slate-200 px-2 py-1 text-center font-mono text-slate-600" /></td>
-                        <td className="p-1.5 px-3"><input type="text" inputMode="decimal" value={r.received} onChange={(e) => updateReviewRow(r.id, 'received', e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1 text-right font-mono" /></td>
+                        <td className="p-1.5 px-3"><NumInput value={r.received} onChange={(v) => updateReviewRow(r.id, 'received', v)} className="w-full rounded border border-slate-200 px-2 py-1 text-right font-mono" /></td>
                         <td className={`p-1.5 px-3 text-right font-mono bg-slate-50/70 ${profitClass(diff)}`}>{fmtMoney(diff)}</td>
                         <td className="p-1.5 px-3 text-center">
                           {rec === 0 && cost > 0 ? (
